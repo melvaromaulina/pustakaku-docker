@@ -1,0 +1,75 @@
+# Database: 1 replika saja (MySQL tidak bisa direplikasi hanya dengan menaikkan replicas).
+# Data disimpan di PersistentVolumeClaim agar tidak hilang saat pod dibuat ulang.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-pvc
+  namespace: pustakaku
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: pustakaku
+  labels: { app: mysql }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # PVC ReadWriteOnce: pod lama harus mati dulu
+  selector:
+    matchLabels: { app: mysql }
+  template:
+    metadata:
+      labels: { app: mysql }
+    spec:
+      containers:
+        - name: mysql
+          image: melvasitorus/pustakaku-db:latest   # sudah membawa init.sql
+          ports:
+            - containerPort: 3306
+          envFrom:
+            - secretRef:
+                name: pustakaku-secret
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits:   { cpu: "1",  memory: 1Gi }
+          startupProbe:         # beri waktu untuk inisialisasi init.sql pertama kali
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p$MYSQL_ROOT_PASSWORD"]
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p$MYSQL_ROOT_PASSWORD"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p$MYSQL_ROOT_PASSWORD"]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: mysql-pvc
+---
+# Nama Service = "db", sehingga config.php (DB_HOST=db) tidak perlu diubah.
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: pustakaku
+spec:
+  selector: { app: mysql }
+  ports:
+    - port: 3306
+      targetPort: 3306
