@@ -1,0 +1,70 @@
+# Konfigurasi kube-prometheus-stack versi RINGAN untuk laptop 8 GB (Docker Desktop, kind 1 node).
+# Dipasang dengan:
+#   helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace -f monitoring/values.yaml
+
+# Alertmanager dimatikan: tidak dipakai di tugas ini dan menghemat memori.
+alertmanager:
+  enabled: false
+
+# Komponen control-plane tidak bisa dibaca pada cluster kind, jadi dimatikan
+# supaya tidak muncul target "down" di Prometheus.
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+# node-exporter sering gagal berjalan pada Docker Desktop (masalah mount),
+# dan tidak dibutuhkan: CPU/memori pod dibaca dari kubelet (cAdvisor).
+nodeExporter:
+  enabled: false
+
+grafana:
+  adminPassword: admin123            # password demo, jangan dipakai untuk produksi
+  defaultDashboardsTimezone: Asia/Jakarta
+  # Grafana versi baru cukup berat saat start, jadi limit tidak boleh terlalu kecil
+  # (limit 300m/300Mi membuatnya sangat lambat dan restart).
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits:   { cpu: "1", memory: 512Mi }
+  # Matikan unduhan plugin otomatis dari internet saat start (lambat dan tidak dipakai).
+  env:
+    GF_PLUGINS_PREINSTALL_DISABLED: "true"
+  # Start Grafana di laptop 8 GB bisa lambat. Tanpa ini, kubelet menganggap Grafana mati
+  # (liveness gagal) lalu membunuhnya (exit code 143) sebelum sempat membuka port 3000.
+  livenessProbe:
+    httpGet: { path: /healthz, port: 3000 }
+    initialDelaySeconds: 180
+    periodSeconds: 20
+    timeoutSeconds: 30
+    failureThreshold: 20
+  readinessProbe:
+    httpGet: { path: /api/health, port: 3000 }
+    initialDelaySeconds: 60
+    periodSeconds: 15
+    timeoutSeconds: 30
+    failureThreshold: 20
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s              # lebih rapat agar grafik saat uji HPA terlihat halus
+    retention: 6h                    # data hanya disimpan 6 jam (cukup untuk demo)
+    # Baca semua ServiceMonitor/PodMonitor, tidak hanya yang berlabel release Helm ini.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits:   { cpu: 500m, memory: 900Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits:   { cpu: 200m, memory: 160Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits:   { cpu: 100m, memory: 100Mi }
