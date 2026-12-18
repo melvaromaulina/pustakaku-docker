@@ -113,17 +113,29 @@ jobs:
   # (GitHub: Settings > Secrets and variables > Actions > Variables)
   # ---------------------------------------------------------------
   deploy:
-    name: CD - deploy ke laptop (self-hosted runner)
+    name: CD - rolling update ke Kubernetes (self-hosted runner)
     needs: push-image
     if: ${{ vars.DEPLOY_ENABLED == 'true' }}
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v4
+      - name: Cek koneksi ke cluster
+        shell: powershell
+        run: kubectl get nodes
 
-      - name: Ambil image terbaru dan jalankan
-        run: |
-          docker compose -f docker-compose.hub.yml pull
-          docker compose -f docker-compose.hub.yml up -d
+      - name: Tarik image baru (tag SHA commit)
+        shell: powershell
+        run: docker pull ${{ env.DOCKERHUB_USER }}/pustakaku-web:${{ github.sha }}
+
+      - name: Update image web (rolling update)
+        shell: powershell
+        run: kubectl set image deployment/pustakaku-web "*=${{ env.DOCKERHUB_USER }}/pustakaku-web:${{ github.sha }}" -n pustakaku
+
+      - name: Tunggu rolling update selesai
+        shell: powershell
+        run: kubectl rollout status deployment/pustakaku-web -n pustakaku --timeout=300s
 
       - name: Cek status
-        run: docker compose -f docker-compose.hub.yml ps
+        shell: powershell
+        run: |
+          kubectl get pods -n pustakaku
+          kubectl get deployment pustakaku-web -n pustakaku -o jsonpath="{.spec.template.spec.containers[0].image}"
