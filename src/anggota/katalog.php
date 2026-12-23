@@ -26,23 +26,37 @@ function kartu_buku($b, $warna) {
     </div>
 <?php }
 
-// FITUR BARU (CI/CD) tahap 1
+// FITUR BARU (CI/CD) tahap 2: urutkan katalog dan filter "hanya yang tersedia"
 $q = trim((string)($_GET['q'] ?? ''));
 $kat = trim((string)($_GET['kategori'] ?? ''));
-$order = 'judul ASC';
+$tersedia = isset($_GET['tersedia']);
+
+// Pilihan urutan memakai daftar putih, sehingga nilai dari URL tidak pernah
+// disisipkan langsung ke query (mencegah SQL injection pada ORDER BY).
+$pilihan_urut = [
+    'judul_asc'  => ['label' => 'Judul A-Z',       'sql' => 'judul ASC'],
+    'judul_desc' => ['label' => 'Judul Z-A',       'sql' => 'judul DESC'],
+    'tahun_desc' => ['label' => 'Tahun terbaru',   'sql' => 'tahun DESC, judul ASC'],
+    'tahun_asc'  => ['label' => 'Tahun terlama',   'sql' => 'tahun ASC, judul ASC'],
+    'stok_desc'  => ['label' => 'Stok terbanyak',  'sql' => 'stok DESC, judul ASC'],
+];
+$urut = (string)($_GET['urut'] ?? 'judul_asc');
+if (!isset($pilihan_urut[$urut])) { $urut = 'judul_asc'; }
+$order = $pilihan_urut[$urut]['sql'];
 
 $like = '%' . $q . '%';
 $sql = "SELECT * FROM books WHERE (judul LIKE ? OR penulis LIKE ?)";
 $tipe = 'ss';
 $param = [$like, $like];
 if ($kat !== '') { $sql .= " AND kategori = ?"; $tipe .= 's'; $param[] = $kat; }
+if ($tersedia) { $sql .= " AND stok > 0"; }
 $sql .= " ORDER BY " . $order;
 $stmt = $db->prepare($sql);
 $stmt->bind_param($tipe, ...$param);
 $stmt->execute();
 $buku = $stmt->get_result();
 $jumlah = $buku->num_rows;
-$filter_aktif = ($q !== '' || $kat !== '');
+$filter_aktif = ($q !== '' || $kat !== '' || $tersedia || $urut !== 'judul_asc');
 
 $daftar_kategori = $db->query("SELECT DISTINCT kategori FROM books WHERE kategori <> '' ORDER BY kategori")->fetch_all(MYSQLI_ASSOC);
 
@@ -99,11 +113,11 @@ require __DIR__ . '/../includes/header.php';
 
   <form class="panel mb-4" method="get">
     <div class="row g-2 align-items-end">
-      <div class="col-lg-6">
+      <div class="col-lg-4">
         <label class="form-label small mb-1" for="q">Cari</label>
         <input class="form-control" id="q" name="q" placeholder="Judul atau penulis" value="<?= e($q) ?>">
       </div>
-      <div class="col-lg-4">
+      <div class="col-lg-3">
         <label class="form-label small mb-1" for="kategori">Kategori</label>
         <select class="form-select" id="kategori" name="kategori">
           <option value="">Semua kategori</option>
@@ -112,9 +126,23 @@ require __DIR__ . '/../includes/header.php';
           <?php endforeach; ?>
         </select>
       </div>
+      <div class="col-lg-3">
+        <label class="form-label small mb-1" for="urut">Urutkan</label>
+        <select class="form-select" id="urut" name="urut">
+          <?php foreach ($pilihan_urut as $kunci => $opsi): ?>
+            <option value="<?= e($kunci) ?>" <?= $urut === $kunci ? 'selected' : '' ?>><?= e($opsi['label']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
       <div class="col-lg-2 d-flex gap-2">
         <button class="btn btn-forest flex-fill"><i class="bi bi-funnel me-1"></i>Terapkan</button>
         <?php if ($filter_aktif): ?><a class="btn btn-outline-secondary" href="/anggota/katalog.php" title="Reset filter"><i class="bi bi-x-lg"></i></a><?php endif; ?>
+      </div>
+      <div class="col-12">
+        <div class="form-check mt-1">
+          <input class="form-check-input" type="checkbox" id="tersedia" name="tersedia" value="1" <?= $tersedia ? 'checked' : '' ?>>
+          <label class="form-check-label small" for="tersedia">Hanya yang tersedia (stok lebih dari 0)</label>
+        </div>
       </div>
     </div>
   </form>
@@ -139,6 +167,8 @@ require __DIR__ . '/../includes/header.php';
     </div>
     <h2 class="h4 mb-3">Semua buku</h2>
   <?php endif; ?>
+
+  <p class="text-secondary small mb-3">Menampilkan <?= (int)$jumlah ?> buku, diurutkan menurut: <?= e($pilihan_urut[$urut]['label']) ?><?= $tersedia ? ', hanya yang tersedia' : '' ?>.</p>
 
   <div class="row g-4">
     <?php if ($buku->num_rows === 0): ?>
